@@ -169,7 +169,7 @@ def fig_psd(s, t0=None, t1=None, fmax=125.0, nperseg=1024) -> go.Figure:
     t0 = a0 if t0 is None else t0
     t1 = a1 if t1 is None else t1
     sel = (t >= t0) & (t <= t1)
-    groups = [g for g in ("EEG", "EMG", "EOG") if any(channel_group(c) == g for c in s.exg_channels)]
+    groups = [g for g in ("EEG", "EMG", "EOG", "ExG aux") if any(channel_group(c) == g for c in s.exg_channels)]
     f = make_subplots(rows=1, cols=len(groups), subplot_titles=groups, shared_yaxes=True, horizontal_spacing=0.04)
     for j, g in enumerate(groups, 1):
         for ch in [c for c in s.exg_channels if channel_group(c) == g]:

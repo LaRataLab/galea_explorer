@@ -58,7 +58,8 @@ def settle_info(session) -> dict:
     t = session.exg["t"].to_numpy()
     rails = np.zeros(len(t), bool)
     for ch in session.exg_channels:
-        rails |= railed_mask(session, ch)
+        if channel_group(ch) != "ExG aux":     # external inputs say nothing about headset setup
+            rails |= railed_mask(session, ch)
     out = dict(rails_end=float(t[rails].max()) if rails.any() else None, ppg_contact=None, eda_flat_end=None)
     aux = session.aux
     if len(aux) > 100 and "PPG IR" in aux:
@@ -259,8 +260,8 @@ def qc_report(session) -> pd.DataFrame:
         add("channel grades", "warn" if poor else "ok",
             "; ".join(f"{g}: " + ", ".join(f"{c} {cq.grade[c]}" for c in cq.index[cq.group == g])
                       for g in cq.group.unique()) + " (see channel_quality).")
-    add("units", "info", "ExG values are µV: EEG rails at ±375 000 µV (4.5 V / gain 12), EMG/EOG at ±1 125 000 µV "
-        "(gain 4). Large DC offsets → high-pass before viewing.")
+    add("units", "info", "ExG values are µV: EEG rails at ±375 000 µV (4.5 V / gain 12), EMG/EOG and ExG aux at "
+        "±1 125 000 µV (gain 4). Large DC offsets → high-pass before viewing.")
     markers = int((exg["marker"] != 0).sum())
     add("markers", "info" if markers else "warn", f"Non-zero marker samples: {markers}.")
 
