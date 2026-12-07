@@ -26,6 +26,7 @@ GROUP_COLORS = {
     "EOG": "#0b6a62",          # dark teal
     "Aux": "#c98a00",          # amber
     "Derived": "#6aa8e6",      # light blue
+    "ExG aux": "#8a5a2b",      # brown
     "SignalCheck": INK,        # near-black
 }
 COLORWAY = [GROUP_COLORS[g] for g in ("EEG", "EMG", "EOG", "Aux", "Derived")] + ["#8f7ad8", "#8a5a2b", INK]

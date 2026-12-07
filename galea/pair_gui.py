@@ -26,7 +26,7 @@ from . import preprocess as pp
 from .style import ACCENT, BAD, BRAND, GOOD, GROUP_COLORS, MUTED, TEMPLATE, WARN
 
 EXPORT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "exports")
-PAIR_GROUPS = ("EEG", "EMG", "EOG", "Aux", "Derived")   # no signal-check
+PAIR_GROUPS = ("EEG", "EMG", "EOG", "ExG aux", "Aux", "Derived")   # no signal-check
 
 
 # ----------------------------------------------------------------------------- data helpers

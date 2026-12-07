@@ -1,6 +1,9 @@
 """Loading of a Galea / OpenBCI GUI recording folder into a Session object.
 
 Files handled (found by prefix glob in the session folder):
+  (newer GUI versions write "_" instead of the "-" before the date, and an OpenBCI-RAW-ExG_*.txt
+  whose header labels each channel; inputs labelled "Exp" become "ExG aux <channel number>")
+
   BrainFlow-RAW_*.csv                 ExG stream, 250 Hz, tab-separated, no header
   OpenBCI-RAW-Aux-*.txt               Aux stream (EDA, PPG, IMU...), 50 Hz
   OpenBCI-SignalCheck-Live-*.txt      uVrms / railed % per channel, variable rate, PC ms clock
@@ -28,8 +31,11 @@ EXG_CHANNELS = (
 BRAINFLOW_COLUMNS = ["idx", *EXG_CHANNELS, "pc_ts", "dev_ts", "sync_ts", "marker"]
 
 # ADC full scale in uV: 4.5 V / gain. EEG gain 12, EMG/EOG gain 4.
-RAIL_UV = {"EEG": 4.5 / 12 * 1e6, "EMG": 4.5 / 4 * 1e6, "EOG": 4.5 / 4 * 1e6}
+RAIL_UV = {"EEG": 4.5 / 12 * 1e6, "EMG": 4.5 / 4 * 1e6, "EOG": 4.5 / 4 * 1e6,
+           "ExG aux": 4.5 / 4 * 1e6}   # auxiliary ExG inputs record at gain 4
 RAIL_FRACTION = 0.90  # OpenBCI GUI convention: |x| >= 90 % of full scale counts as railed
+
+EXG_AUX = "ExG aux"   # auxiliary ExG inputs; named by 1-based channel number, e.g. "ExG aux 19"
 
 AUX_RENAME = {
     "Sample Index": "idx",
@@ -40,7 +46,7 @@ AUX_RENAME = {
     "Timestamp (Formatted)": "ts_formatted",
 }
 AUX_UNITS = {
-    "EDA": "uS?", "PPG Red": "a.u.", "PPG IR": "a.u.", "Board Temperature": "degC",
+    "EDA": "uS?", "EDA Raw": "", "PPG Red": "a.u.", "PPG IR": "a.u.", "Board Temperature": "degC",
     "Battery": "%", "Accelerometer X": "g", "Accelerometer Y": "g", "Accelerometer Z": "g",
     "Gyroscope X": "deg/s", "Gyroscope Y": "deg/s", "Gyroscope Z": "deg/s",
     "Magnetometer X": "uT?", "Magnetometer Y": "uT?", "Magnetometer Z": "uT?",
@@ -54,7 +60,7 @@ DERIVED_AUX = ("Linear accel |a|", "Gyro |ω|", "Pitch", "Roll", "Heart rate", "
 def channel_group(name: str) -> str:
     if name.endswith(DERIVED_SUFFIX) or name in DERIVED_AUX:
         return "Derived"
-    for g in ("EEG", "EMG", "EOG"):
+    for g in (EXG_AUX, "EEG", "EMG", "EOG"):
         if name.startswith(g):
             return g
     return "Aux"
@@ -244,6 +250,17 @@ def _startup_glitch_rows(dev: np.ndarray, n_check: int = 10, max_scan: int = 200
     return 0
 
 
+def _exg_aux_names(path: str | None) -> dict[str, str]:
+    """{column name: "ExG aux <n>"} for the inputs labelled "Exp" in the OpenBCI ExG txt header."""
+    if path is None:
+        return {}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        header = next((l for l in f if not l.startswith("%")), "")
+    labels = [c.strip() for c in header.split(",")][1 : 1 + len(EXG_CHANNELS)]
+    return {ch: f"{EXG_AUX} {i + 1}" for i, (ch, label) in enumerate(zip(EXG_CHANNELS, labels))
+            if label.endswith("- Exp")}
+
+
 def read_exg(path: str) -> pd.DataFrame:
     df = pd.read_csv(path, sep="\t", header=None, names=BRAINFLOW_COLUMNS, dtype=np.float64)
     df["idx"] = df["idx"].astype(np.int16)
@@ -256,11 +273,11 @@ def load_session(folder: str, drop_zero_channels: bool = True, drop_startup: boo
     tz sets the display timezone (default: system local)."""
     files = {
         "exg": _find(folder, "BrainFlow-RAW_*.csv"),
-        "aux": _find(folder, "OpenBCI-RAW-Aux-*.txt"),
-        "live": _find(folder, "OpenBCI-SignalCheck-Live-*.txt"),
-        "impedance": _find(folder, "OpenBCI-SignalCheck-Impedance-*.txt"),
+        "aux": _find(folder, "OpenBCI-RAW-Aux[-_]*.txt"),
+        "live": _find(folder, "OpenBCI-SignalCheck-Live[-_]*.txt"),
+        "impedance": _find(folder, "OpenBCI-SignalCheck-Impedance[-_]*.txt"),
         "sync": _find(folder, "Timestamp_*.txt"),
-        "openbci_raw": _find(folder, "OpenBCI-RAW-2*.txt"),
+        "openbci_raw": _find(folder, "OpenBCI-RAW-ExG_*.txt") or _find(folder, "OpenBCI-RAW-2*.txt"),
     }
     if files["exg"] is None:
         raise FileNotFoundError(f"No BrainFlow-RAW_*.csv in {folder}")
@@ -269,7 +286,9 @@ def load_session(folder: str, drop_zero_channels: bool = True, drop_startup: boo
     n_start = _startup_glitch_rows(exg["dev_ts"].to_numpy()) if drop_startup else 0
     exg = exg.iloc[n_start:].reset_index(drop=True)
 
-    exg_channels = list(EXG_CHANNELS)
+    aux_names = _exg_aux_names(files["openbci_raw"])
+    exg = exg.rename(columns=aux_names)
+    exg_channels = [aux_names.get(c, c) for c in EXG_CHANNELS]
     dropped = []
     if drop_zero_channels:
         dropped = [c for c in exg_channels if (exg[c] == 0).all()]
@@ -279,7 +298,7 @@ def load_session(folder: str, drop_zero_channels: bool = True, drop_startup: boo
     aux = pd.DataFrame()
     aux_channels: list[str] = []
     if files["aux"]:
-        aux = _read_openbci_txt(files["aux"]).rename(columns=AUX_RENAME)
+        aux = _read_openbci_txt(files["aux"]).rename(columns={**AUX_RENAME, "EDA Conductance": "EDA"})
         aux_channels = [c for c in aux.columns if c not in AUX_RENAME.values()]
         if drop_startup:
             aux = aux[aux["dev_ts"] >= exg["dev_ts"].iloc[0]].reset_index(drop=True)
@@ -288,11 +307,14 @@ def load_session(folder: str, drop_zero_channels: bool = True, drop_startup: boo
     if files["live"]:
         raw = _read_openbci_txt(files["live"])
         ren = {}
+        def short(c):   # "EEG Channel 10 - Exp (uVrms)" -> "EEG10", then the ExG aux name if any
+            name = c.rsplit(" (", 1)[0].split(" - ")[0].replace(" Channel ", "")
+            return aux_names.get(name, name)
         for c in raw.columns:
             if c.endswith("(uVrms)"):
-                ren[c] = "uVrms_" + c.replace(" Channel ", "").replace(" (uVrms)", "")
+                ren[c] = "uVrms_" + short(c)
             elif c.endswith("(railed %)"):
-                ren[c] = "railed_" + c.replace(" Channel ", "").replace(" (railed %)", "")
+                ren[c] = "railed_" + short(c)
             elif c == "Timestamp":
                 ren[c] = "pc_ms"
             elif c == "Timestamp (Formatted)":

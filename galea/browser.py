@@ -81,6 +81,7 @@ class SignalBrowser:
         st = {"description_width": "90px"}
         self.exg_filter = W.Dropdown(options=list(pp.FILTERS), value="high-pass 0.5 Hz", description="ExG filter", style=st)
         self.aux_filter = W.Dropdown(options=list(pp.FILTERS), value="raw", description="Aux/derived", style=st)
+        self.exg_aux_filter = W.Dropdown(options=list(pp.FILTERS), value="raw", description="ExG aux", style=st)
         self.notch = W.Checkbox(value=True, description="notch 60/120 Hz (ExG)", indent=False)
         self.mask_rails = W.Checkbox(value=True, description="blank railed samples", indent=False)
         self.scaling = W.Dropdown(options=["per channel · window", "per group · window",
@@ -132,12 +133,14 @@ class SignalBrowser:
                                showlegend=False, dragmode="zoom")
         self.fig.layout.on_change(self._on_relayout, "xaxis.range")
 
-        for w in [*self.pickers.values(), self.exg_filter, self.aux_filter, self.notch, self.mask_rails,
+        for w in [*self.pickers.values(), self.exg_filter, self.aux_filter, self.exg_aux_filter,
+                  self.notch, self.mask_rails,
                   self.scaling, self.gain, self.xmode, self.shade, self.hover, self.width, self.hpc]:
             w.observe(lambda ch: self.redraw(), "value")
 
         controls = W.VBox([
             W.HBox([self.exg_filter, self.aux_filter, self.scaling]),
+            *([self.exg_aux_filter] if "ExG aux" in groups else []),
             W.HBox([self.notch, self.mask_rails, self.shade, self.gain]),
             W.HBox([self.xmode, self.hover, self.width, self.hpc]),
             W.HBox([self.t_start, self.t_win, go_btn, prev_btn, next_btn, full_btn, self.status]),
@@ -166,6 +169,7 @@ class SignalBrowser:
     def _default_channels(groups) -> list[str]:
         """First 2 EEG, first EMG and EOG, EDA and PPG IR — whatever exists."""
         out = groups.get("EEG", [])[:2] + groups.get("EMG", [])[:1] + groups.get("EOG", [])[:1]
+        out += groups.get("ExG aux", [])
         return out + [c for c in ("EDA", "PPG IR") if c in groups.get("Aux", [])]
 
     def _presets(self) -> dict[str, list[str]]:
@@ -175,7 +179,8 @@ class SignalBrowser:
         return {
             "all EEG": g.get("EEG", []),
             "EMG + EOG": g.get("EMG", []) + g.get("EOG", []),
-            "all ExG": [c for k in ("EMG", "EOG", "EEG") for c in g.get(k, [])],
+            "all ExG": [c for k in ("EMG", "EOG", "EEG", "ExG aux") for c in g.get(k, [])],
+            "ExG aux inputs": g.get("ExG aux", []),
             "physio (EDA, PPG)": [c for c in ("EDA", "PPG Red", "PPG IR") if c in aux],
             "IMU (raw)": [c for c in aux if c.startswith(("Accel", "Gyro", "Magnet"))],
             "board (temp, battery)": [c for c in aux if c in ("Board Temperature", "Battery")],
@@ -304,8 +309,9 @@ class SignalBrowser:
     def _data(self, ch):
         """(t, y_processed, fs, unit, scale, centre), cached on processing settings and clip."""
         kind = self._kind(ch)
+        exg_filter = (self.exg_aux_filter if channel_group(ch) == "ExG aux" else self.exg_filter).value
         if kind == "exg":
-            key = (ch, self.exg_filter.value, self.notch.value, self.mask_rails.value)
+            key = (ch, exg_filter, self.notch.value, self.mask_rails.value)
         elif kind in ("aux", "derived"):
             key = (ch, self.aux_filter.value)
         else:
@@ -318,7 +324,7 @@ class SignalBrowser:
                 keep = (t >= self.clip[0]) & (t <= self.clip[1])
                 t, x = t[keep], x[keep]
             if kind == "exg":
-                y = pp.process(ch, t, x, 250.0, self.exg_filter.value, 60.0 if self.notch.value else None,
+                y = pp.process(ch, t, x, 250.0, exg_filter, 60.0 if self.notch.value else None,
                                self.mask_rails.value)
                 fs = 250.0
             elif kind == "aux":
